@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>מסע ארז גרשטיין 2026 - ניווט מאובטח</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Assistant:wght@300;400;700&display=swap');
+        body { font-family: 'Assistant', sans-serif; background: #f8fafc; overflow-x: hidden; }
+        .gradient-bg { background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); }
+        #map { height: 320px; width: 100%; border-radius: 1.5rem; z-index: 10; border: 4px solid white; box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1); }
+        .active-day { background: #1e293b !important; color: white !important; border-color: #1e293b !important; }
+        
+        .success-pulse { animation: pulse-green 2s infinite; }
+        @keyframes pulse-green {
+            0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.4); }
+            70% { box-shadow: 0 0 0 15px rgba(34, 197, 94, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center">
+
+    <!-- מסך בחירת קבוצה -->
+    <div id="setup-screen" class="w-full max-w-md p-6 mt-4">
+        <div class="bg-white rounded-[2.5rem] shadow-2xl overflow-hidden border border-slate-100">
+            <div class="gradient-bg p-8 text-center text-white">
+                <h1 class="text-2xl font-black mb-1 italic">מסע ארז גרשטיין</h1>
+                <p class="text-slate-400 text-sm">ניווט שטח מאובטח 2026</p>
+            </div>
+            
+            <div class="p-8 space-y-5">
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="setDay(1)" id="day1-btn" class="py-3 rounded-xl border-2 font-bold active-day">יום 1</button>
+                    <button onclick="setDay(2)" id="day2-btn" class="py-3 rounded-xl border-2 font-bold bg-slate-50">יום 2</button>
+                </div>
+
+                <select id="chulia-select" class="w-full p-4 rounded-xl border-2 border-slate-50 bg-slate-50 font-bold outline-none focus:border-slate-800">
+                    <option value="" disabled selected>בחרו חוליה...</option>
+                    <option value="סגול">סגולה</option>
+                    <option value="כחול">כחולה</option>
+                    <option value="ירוק">ירוקה</option>
+                    <option value="חום">חומה</option>
+                    <option value="אדום">אדומה</option>
+                </select>
+
+                <select id="team-select" class="w-full p-4 rounded-xl border-2 border-slate-50 bg-slate-50 font-bold outline-none focus:border-slate-800">
+                    <script>
+                        for(let i=1; i<=10; i++) document.write(`<option value="${i}">קבוצה ${i}</option>`);
+                    </script>
+                </select>
+
+                <button onclick="initNavigation()" class="w-full py-5 gradient-bg text-white font-black rounded-2xl shadow-xl transform active:scale-95 transition-all">
+                    התחל ניווט מאומת <i class="fas fa-lock-open mr-2"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- מסך ניווט פעיל -->
+    <div id="nav-screen" class="hidden w-full max-w-md p-4">
+        <!-- סטטוס עליון -->
+        <div class="flex justify-between items-center mb-4 bg-white p-4 rounded-2xl shadow-sm border-r-8 border-indigo-600">
+            <div>
+                <span id="display-team" class="font-bold text-slate-800 block text-sm text-right"></span>
+                <div class="flex items-center mt-1">
+                    <div id="status-icon" class="w-2 h-2 rounded-full bg-yellow-500 ml-2"></div>
+                    <span id="status-text" class="text-[10px] text-slate-400 font-bold uppercase tracking-tight">ממתין למיקום...</span>
+                </div>
+            </div>
+            <div class="text-left bg-slate-50 px-3 py-1 rounded-lg">
+                <span id="station-count" class="text-xl font-black text-slate-800">1 / 5</span>
+            </div>
+        </div>
+
+        <div id="map"></div>
+
+        <!-- כרטיס יעד חכם -->
+        <div id="target-card" class="bg-white rounded-3xl shadow-lg p-6 mb-4 relative overflow-hidden transition-all duration-500">
+            
+            <div class="flex justify-between items-start mb-6">
+                <div class="flex-grow">
+                    <div class="flex items-center mb-1">
+                        <span class="text-[10px] bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-md font-bold ml-2">היעד הבא</span>
+                        <h2 id="target-title" class="text-xl font-black text-slate-800 tracking-tight"></h2>
+                    </div>
+                    <p id="target-desc" class="text-slate-500 text-xs leading-relaxed italic"></p>
+                </div>
+                <div class="bg-slate-900 text-white px-3 py-2 rounded-xl text-center min-w-[70px]">
+                    <span class="text-[9px] block opacity-60 font-bold tracking-tighter">מרחק (מ')</span>
+                    <span id="distance-val" class="text-md font-black">--</span>
+                </div>
+            </div>
+
+            <!-- אזור האימות -->
+            <div id="verification-zone" class="space-y-4">
+                <!-- מצב נעול -->
+                <div id="locked-ui" class="flex flex-col items-center py-6 border-2 border-dashed border-slate-100 rounded-2xl bg-slate-50">
+                    <i class="fas fa-lock text-3xl text-slate-300 mb-2"></i>
+                    <p class="text-slate-400 text-xs font-bold text-center">עליכם להתקרב לטווח של 40 מטרים<br>כדי לפתוח את הנקודה</p>
+                </div>
+
+                <!-- מצב פתוח -->
+                <div id="unlocked-ui" class="hidden animate-in zoom-in duration-300">
+                    <div class="bg-green-500 rounded-2xl p-5 text-center text-white success-pulse">
+                        <div class="flex justify-center mb-2">
+                            <div class="bg-white/20 p-2 rounded-full border border-white/40">
+                                <i class="fas fa-check text-2xl"></i>
+                            </div>
+                        </div>
+                        <h3 class="text-lg font-black mb-1">הגעתם בהצלחה!</h3>
+                        <p class="text-[10px] opacity-90 mb-4 text-center">העתקו את השם הסודי הבא לדף שלכם:</p>
+                        
+                        <div class="bg-white text-green-700 rounded-xl py-4 px-2 mb-4 shadow-inner">
+                            <span id="secret-code" class="text-2xl font-black tracking-tighter">----</span>
+                        </div>
+
+                        <button onclick="confirmNext()" class="w-full bg-white text-green-700 font-black py-4 rounded-xl shadow-lg transform active:scale-95 transition-all text-lg">
+                            אישרתי, המשך לתחנה הבאה <i class="fas fa-arrow-left mr-2"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- כפתור עזר לבדיקה ללא GPS -->
+        <button onclick="simulateArrival()" class="w-full py-4 text-[11px] bg-slate-100 text-slate-500 font-bold rounded-xl mb-4 border border-slate-200 uppercase tracking-widest hover:bg-slate-200 transition-colors">
+            לחץ כאן כדי לדמות הגעה (בדיקה מהמחשב)
+        </button>
+    </div>
+
+    <!-- מסך סיום -->
+    <div id="finish-screen" class="hidden w-full max-w-md p-6 text-center mt-10">
+        <div class="bg-white rounded-[3rem] shadow-2xl p-10 border border-slate-100">
+            <div class="text-7xl mb-6">🚩</div>
+            <h2 class="text-3xl font-black text-slate-800 mb-2">הניווט הושלם!</h2>
+            <p class="text-slate-500 mb-8 italic text-center">כל הכבוד על הביצוע. גשו לשולחן הריכוז עם המפות המסומנות.</p>
+            <button onclick="location.reload()" class="w-full py-5 gradient-bg text-white font-bold rounded-2xl shadow-lg">חזרה להתחלה</button>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const apiKey = ""; 
+
+        const allPoints = {
+            "א1": { name: "תחנה א1", lat: 32.6500, lon: 35.3800, code: "ע.י שיזף בשחור", info: "על מבנה נטוש" },
+            "א10": { name: "תחנה א10", lat: 32.6570, lon: 35.3850, code: "ע.י ענן בירוק", info: "על סלע סמוך לשביל 10 מ' צפונית למעבר בקר" },
+            "ב05": { name: "תחנה ב05", lat: 32.6450, lon: 35.3920, code: "ע.י נושא באדום", info: "על גדר מקורות מזרחית לחיבור נחל" },
+            "ג20": { name: "תחנה ג20", lat: 32.6320, lon: 35.3780, code: "ע.י אורון באדום", info: "על עמוד סימון שביל ישראל ליד עץ שקד" }
+        };
+
+        const routes = {
+            "אדום": { "1": { 1: ["א1", "א10", "ב05"], 2: ["ג20"] } },
+            "DEFAULT": ["א1", "א10", "ב05", "ג20"]
+        };
+
+        let selectedDay = 1;
+        let selectedChulia = "";
+        let currentRoute = [];
+        let currentIndex = 0;
+        let map, userMarker, targetMarker;
+        let isAtStation = false;
+
+        function setDay(day) {
+            selectedDay = day;
+            document.getElementById('day1-btn').className = day === 1 ? 'py-3 rounded-xl border-2 font-bold active-day' : 'py-3 rounded-xl border-2 font-bold bg-slate-50';
+            document.getElementById('day2-btn').className = day === 2 ? 'py-3 rounded-xl border-2 font-bold active-day' : 'py-3 rounded-xl border-2 font-bold bg-slate-50';
+        }
+
+        function initNavigation() {
+            const team = document.getElementById('team-select').value;
+            selectedChulia = document.getElementById('chulia-select').value;
+            if(!selectedChulia) { alert("יש לבחור חוליה!"); return; }
+
+            if (routes[selectedChulia] && routes[selectedChulia][team] && routes[selectedChulia][team][selectedDay]) {
+                currentRoute = routes[selectedChulia][team][selectedDay];
+            } else {
+                currentRoute = routes["DEFAULT"];
+            }
+
+            document.getElementById('setup-screen').classList.add('hidden');
+            document.getElementById('nav-screen').classList.remove('hidden');
+            document.getElementById('display-team').innerText = `חוליה ${selectedChulia} | קבוצה ${team}`;
+            
+            initMap();
+            loadStation();
+            startTracking();
+        }
+
+        function initMap() {
+            if (map) return;
+            map = L.map('map', { zoomControl: false }).setView([32.6, 35.4], 13);
+            L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png').addTo(map);
+            
+            userMarker = L.circleMarker([0,0], { color: '#3b82f6', radius: 10, fillOpacity: 0.8 }).addTo(map);
+            targetMarker = L.marker([0,0]).addTo(map);
+        }
+
+        function loadStation() {
+            isAtStation = false;
+            const pId = currentRoute[currentIndex];
+            const data = allPoints[pId] || { name: "תחנה " + pId, info: "חפשו את המיקום", lat: 0, lon: 0, code: "---" };
+            
+            document.getElementById('target-title').innerText = data.name;
+            document.getElementById('target-desc').innerText = data.info;
+            document.getElementById('station-count').innerText = `${currentIndex + 1} / ${currentRoute.length}`;
+            document.getElementById('secret-code').innerText = data.code;
+            
+            document.getElementById('locked-ui').classList.remove('hidden');
+            document.getElementById('unlocked-ui').classList.add('hidden');
+
+            if(data.lat !== 0) {
+                targetMarker.setLatLng([data.lat, data.lon]);
+                map.flyTo([data.lat, data.lon], 15);
+            }
+        }
+
+        function startTracking() {
+            if (!navigator.geolocation) {
+                updateStatus("הדפדפן אינו תומך במיקום", "bg-red-500");
+                return;
+            }
+
+            navigator.geolocation.watchPosition(
+                pos => {
+                    const uLat = pos.coords.latitude;
+                    const uLon = pos.coords.longitude;
+                    userMarker.setLatLng([uLat, uLon]);
+                    
+                    updateStatus("GPS פועל ומחובר", "bg-green-500");
+
+                    const pId = currentRoute[currentIndex];
+                    const target = allPoints[pId];
+                    if(!target) return;
+                    
+                    const dist = calculateDistance(uLat, uLon, target.lat, target.lon);
+                    document.getElementById('distance-val').innerText = Math.round(dist);
+                    
+                    if(dist < 40 && !isAtStation) {
+                        isAtStation = true;
+                        showArrival();
+                    }
+                },
+                err => {
+                    let msg = "שגיאת GPS";
+                    if (err.code === 1) msg = "יש לאשר גישה למיקום בהגדרות";
+                    if (err.code === 2) msg = "לא נמצא אות GPS - צאו לשטח פתוח";
+                    if (err.code === 3) msg = "זמן ההמתנה למיקום פג";
+                    updateStatus(msg, "bg-red-500");
+                }, 
+                { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+            );
+        }
+
+        function updateStatus(text, colorClass) {
+            const icon = document.getElementById('status-icon');
+            const textEl = document.getElementById('status-text');
+            icon.className = `w-2 h-2 rounded-full ml-2 ${colorClass}`;
+            textEl.innerText = text;
+        }
+
+        function showArrival() {
+            document.getElementById('locked-ui').classList.add('hidden');
+            document.getElementById('unlocked-ui').classList.remove('hidden');
+            window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+        }
+
+        function simulateArrival() { showArrival(); }
+
+        function confirmNext() {
+            if(currentIndex < currentRoute.length - 1) {
+                currentIndex++;
+                loadStation();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else {
+                document.getElementById('nav-screen').classList.add('hidden');
+                document.getElementById('finish-screen').classList.remove('hidden');
+            }
+        }
+
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371e3;
+            const p1 = lat1 * Math.PI/180;
+            const p2 = lat2 * Math.PI/180;
+            const dp = (lat2-lat1) * Math.PI/180;
+            const dl = (lon2-lon1) * Math.PI/180;
+            const a = Math.sin(dp/2) * Math.sin(dp/2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl/2) * Math.sin(dl/2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        }
+    </script>
+</body>
+</html>
